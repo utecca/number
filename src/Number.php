@@ -29,11 +29,9 @@ readonly class Number
      */
     public static function of(Number|string|float|int $value = 0, int|null $decimals = null): self
     {
-        if ($decimals === null) {
-            $decimals = self::countDecimals($value);
-        }
-
         if ($value instanceof Number) {
+            $decimals ??= $value->decimals;
+
             if ($value->decimals === $decimals) {
                 return $value;
             }
@@ -41,16 +39,17 @@ readonly class Number
             return new self($value->value, $decimals);
         }
 
+        // PHP prints a float below about 1e-4 or above 1e15 in E notation, eg. 5.0E-5: read that as a plain
+        // decimal first, so no digits are lost to a decimal count taken from the E notation itself.
         if (is_float($value)) {
-            // We convert the float to a string with number_format to avoid an E notation.
-            $number = number_format($value, $decimals + 1, '.', '');
-            return new self(BCMath::round($number, $decimals), $decimals);
-        }
-        if (is_numeric($value)) {
-            return new self((string)$value, $decimals);
+            $value = self::expandExponent((string) $value);
         }
 
-        throw new InvalidArgumentException('The value must be numeric or a Number instance.');
+        if (! is_numeric($value)) {
+            throw new InvalidArgumentException('The value must be numeric or a Number instance.');
+        }
+
+        return new self((string) $value, $decimals ?? self::countDecimals($value));
     }
 
     /**
@@ -368,12 +367,46 @@ readonly class Number
         return rtrim($value, ".");
     }
 
-    private static function countDecimals(Number|string|float|int $value): int
+    /**
+     * Write the E notation PHP prints for some floats, eg. 5.0E-5, as a plain decimal, as BCMath only reads plain
+     * decimals. Only called with a float's own string: a value given to the package as E notation text, which UBL
+     * and other XML never produce, is not supported.
+     */
+    private static function expandExponent(string $value): string
+    {
+        if (preg_match('/^([+-]?)(\d*)(?:\.(\d*))?[eE]([+-]?\d+)$/D', $value, $parts) !== 1) {
+            return $value;
+        }
+
+        [, $sign, $whole, $fraction, $exponent] = $parts;
+
+        if ($whole === '' && $fraction === '') {
+            throw new InvalidArgumentException('The value must be numeric or a Number instance.');
+        }
+
+        $digits = $whole . $fraction;
+        $point = strlen($whole) + (int) $exponent;
+
+        if ($point <= 0) {
+            $whole = '0';
+            $fraction = str_repeat('0', -$point) . $digits;
+        } else {
+            $whole = str_pad(substr($digits, 0, $point), $point, '0');
+            $fraction = substr($digits, $point);
+        }
+
+        $whole = ltrim($whole, '0') ?: '0';
+        $fraction = rtrim($fraction, '0');
+        $plain = $fraction === '' ? $whole : "{$whole}.{$fraction}";
+
+        return $plain === '0' || $sign !== '-' ? $plain : "-{$plain}";
+    }
+
+    private static function countDecimals(Number|string|int $value): int
     {
         $decimals = match (true) {
             $value instanceof Number => $value->decimals,
             is_string($value) => strlen(substr($value, strpos($value, ".") + 1)),
-            is_float($value) => strlen(substr((string) $value, strpos((string) $value, ".") + 1)),
             default => 0,
         };
 
