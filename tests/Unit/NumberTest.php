@@ -359,3 +359,23 @@ it('can determine the max of numbers', function (int|float $expected, array $num
     [5, [1, -2, -1, 5]],
     [-1, [-1, -2]],
 ]);
+
+it('keeps every decimal of a float that PHP writes in E notation', function (float $value, string $expected) {
+    expect(Number::of($value)->toString())->toBe($expected);
+})->with([
+    'small' => [5.0E-5, '0.00005'],
+    'small negative' => [-1.2345E-7, '-0.00000012345'],
+    'large' => [1.0E+25, '10000000000000000000000000'],
+    'plain' => [0.0927734375, '0.0927734375'],
+    'rounding noise' => [0.1 + 0.2, '0.3'],
+    'whole' => [950.0, '950'],
+    'negative zero' => [-0.0, '0'],
+]);
+
+it('rejects a float that is not a number', function (float $value) {
+    Number::of($value);
+})->with([
+    'infinite' => INF,
+    'negative infinite' => -INF,
+    'not a number' => NAN,
+])->throws(InvalidArgumentException::class);
